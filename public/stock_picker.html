@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stock Picker</title>
+    <!-- Include React and ReactDOM from CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel allows us to write JSX directly in this file -->
+    <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Chart.js for rendering price history -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        background-color: #f5f5f5;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        justify-content: center;
+        min-height: 100vh;
+      }
+      .container {
+        max-width: 900px;
+        width: 100%;
+        padding: 20px;
+      }
+      .card {
+        background-color: #ffffff;
+        border-radius: 12px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+        padding: 24px;
+        margin-bottom: 20px;
+      }
+      .title {
+        font-size: 1.75rem;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+      .input-group {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 20px;
+      }
+      .input-group input {
+        flex-grow: 1;
+        padding: 10px 14px;
+        border: 1px solid #d1d5db;
+        border-radius: 9999px;
+        outline: none;
+        font-size: 1rem;
+      }
+      .input-group button {
+        padding: 10px 20px;
+        background-color: #2563eb;
+        color: #ffffff;
+        border: none;
+        border-radius: 9999px;
+        cursor: pointer;
+        font-size: 1rem;
+        transition: background-color 0.2s ease;
+      }
+      .input-group button:hover {
+        background-color: #1e40af;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 16px;
+      }
+      .grid-item {
+        display: flex;
+        flex-direction: column;
+      }
+      .label {
+        font-size: 0.875rem;
+        color: #6b7280;
+      }
+      .value {
+        font-size: 1.125rem;
+        font-weight: 500;
+      }
+      .notice {
+        font-size: 0.875rem;
+        color: #4b5563;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="text/babel">
+      const { useState, useEffect, useRef } = React;
+
+      function App() {
+        const [input, setInput] = useState("");
+        const [symbol, setSymbol] = useState(null);
+        const [quote, setQuote] = useState(null);
+        const [chartData, setChartData] = useState(null);
+        const [error, setError] = useState(null);
+        const chartRef = useRef(null);
+        const chartInstanceRef = useRef(null);
+
+        // Helper to fetch JSON via allorigins proxy
+        const fetchViaProxy = async (url) => {
+          const encoded = encodeURIComponent(url);
+          const proxyUrl = `https://api.allorigins.win/raw?url=${encoded}`;
+          const res = await fetch(proxyUrl);
+          if (!res.ok) {
+            throw new Error("Network response was not ok");
+          }
+          return res.json();
+        };
+
+        const fetchQuote = async (sym) => {
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=1d`;
+          try {
+            const data = await fetchViaProxy(url);
+            const meta = data.chart.result[0].meta;
+            setQuote({
+              symbol: sym.toUpperCase(),
+              name: meta.longName || meta.shortName || sym.toUpperCase(),
+              currency: meta.currency,
+              price: meta.regularMarketPrice,
+              high: meta.regularMarketDayHigh,
+              low: meta.regularMarketDayLow,
+              high52: meta.fiftyTwoWeekHigh,
+              low52: meta.fiftyTwoWeekLow,
+              volume: meta.regularMarketVolume,
+              prevClose: meta.chartPreviousClose,
+            });
+            setError(null);
+          } catch (e) {
+            setError("Failed to fetch quote data.");
+            setQuote(null);
+          }
+        };
+
+        const fetchChart = async (sym) => {
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?range=6mo&interval=1d`;
+          try {
+            const data = await fetchViaProxy(url);
+            const result = data.chart.result[0];
+            const timestamps = result.timestamp;
+            const prices = result.indicators.quote[0].close;
+            setChartData({ timestamps, prices });
+            setError(null);
+          } catch (e) {
+            setError("Failed to fetch chart data.");
+            setChartData(null);
+          }
+        };
+
+        const handleSubmit = (e) => {
+          e.preventDefault();
+          const trimmed = input.trim().toUpperCase();
+          if (trimmed) {
+            setSymbol(trimmed);
+          }
+        };
+
+        // Fetch data when symbol changes
+        useEffect(() => {
+          if (!symbol) return;
+          fetchQuote(symbol);
+          fetchChart(symbol);
+          const interval = setInterval(() => {
+            fetchQuote(symbol);
+          }, 30000);
+          return () => clearInterval(interval);
+        }, [symbol]);
+
+        // Render chart when data changes
+        useEffect(() => {
+          if (chartData && chartRef.current) {
+            const ctx = chartRef.current.getContext("2d");
+            if (chartInstanceRef.current) {
+              chartInstanceRef.current.destroy();
+            }
+            chartInstanceRef.current = new Chart(ctx, {
+              type: "line",
+              data: {
+                labels: chartData.timestamps.map((ts) => new Date(ts * 1000)),
+                datasets: [
+                  {
+                    label: symbol,
+                    data: chartData.prices,
+                    borderColor: "#2563eb",
+                    backgroundColor: "rgba(37,99,235,0.2)",
+                    fill: true,
+                    tension: 0.3,
+                  },
+                ],
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                  x: {
+                    type: "time",
+                    time: {
+                      unit: "month",
+                    },
+                    ticks: {
+                      color: "#6b7280",
+                    },
+                    grid: {
+                      display: false,
+                    },
+                  },
+                  y: {
+                    ticks: {
+                      color: "#6b7280",
+                    },
+                    grid: {
+                      color: "#e5e7eb",
+                    },
+                  },
+                },
+                plugins: {
+                  legend: {
+                    display: false,
+                  },
+                  tooltip: {
+                    callbacks: {
+                      label: function (context) {
+                        const value = context.parsed.y;
+                        return value != null ? `$${value.toFixed(2)}` : '';
+                      },
+                    },
+                  },
+                },
+              },
+            });
+          }
+        }, [chartData]);
+
+        return (
+          <div className="container">
+            <h1 className="title">Stock Picker</h1>
+            <form className="input-group" onSubmit={handleSubmit}>
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Enter ticker symbol (e.g., MSFT)"
+              />
+              <button type="submit">Search</button>
+            </form>
+            {error && <div className="card" style={{ color: 'red' }}>{error}</div>}
+            {quote && (
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div>
+                    <h2 style={{ fontSize: '1.5rem', margin: 0 }}>{quote.name}</h2>
+                    <p style={{ textTransform: 'uppercase', color: '#6b7280', margin: 0 }}>{quote.symbol}</p>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <p style={{ fontSize: '1.75rem', margin: 0 }}>
+                      {quote.price != null ? `$${quote.price.toFixed(2)}` : 'N/A'}
+                    </p>
+                    <p style={{ fontSize: '0.875rem', color: '#6b7280', margin: 0 }}>
+                      Prev Close: {quote.prevClose != null ? `$${quote.prevClose.toFixed(2)}` : 'N/A'}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid">
+                  <div className="grid-item">
+                    <span className="label">Day High</span>
+                    <span className="value">{quote.high != null ? `$${quote.high.toFixed(2)}` : 'N/A'}</span>
+                  </div>
+                  <div className="grid-item">
+                    <span className="label">Day Low</span>
+                    <span className="value">{quote.low != null ? `$${quote.low.toFixed(2)}` : 'N/A'}</span>
+                  </div>
+                  <div className="grid-item">
+                    <span className="label">52‑Week High</span>
+                    <span className="value">{quote.high52 != null ? `$${quote.high52.toFixed(2)}` : 'N/A'}</span>
+                  </div>
+                  <div className="grid-item">
+                    <span className="label">52‑Week Low</span>
+                    <span className="value">{quote.low52 != null ? `$${quote.low52.toFixed(2)}` : 'N/A'}</span>
+                  </div>
+                  <div className="grid-item">
+                    <span className="label">Volume</span>
+                    <span className="value">{quote.volume != null ? quote.volume.toLocaleString() : 'N/A'}</span>
+                  </div>
+                  <div className="grid-item">
+                    <span className="label">Currency</span>
+                    <span className="value">{quote.currency || 'N/A'}</span>
+                  </div>
+                </div>
+                <div style={{ marginTop: '24px', backgroundColor: '#f9fafb', padding: '12px', borderRadius: '8px' }}>
+                  <p className="notice">
+                    Detailed fundamentals (such as P/E ratio, balance sheet and
+                    income statement) are not available via the free Yahoo Finance
+                    endpoints used by this demo. To retrieve comprehensive
+                    financial statements, you would typically need access to a
+                    premium data API.
+                  </p>
+                </div>
+              </div>
+            )}
+            {chartData && (
+              <div className="card" style={{ height: '400px' }}>
+                <h3 style={{ marginBottom: '12px', fontSize: '1.25rem' }}>Price History</h3>
+                <canvas ref={chartRef} style={{ height: '100%', width: '100%' }} />
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
